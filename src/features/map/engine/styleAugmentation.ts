@@ -66,6 +66,15 @@ export interface AugmentationSpec {
   terrain?: { source: string; exaggeration: number }
 }
 
+// Root terrain spec, or undefined when off. `undefined` here still results in
+// setTerrain(null) at reconcile time so Standard's built-in terrain can't leak.
+export function terrainSpecFor(
+  enabled: boolean,
+  exaggeration: number,
+): AugmentationSpec['terrain'] | undefined {
+  return enabled && exaggeration > 0 ? { source: 'mapbox-dem', exaggeration } : undefined
+}
+
 // The single selector that derives every Junro source/layer from Redux state.
 // The listener middleware diffs previous vs. next spec references and issues
 // STYLE_RECONCILE; StyleController diffs at the Mapbox style-spec level
@@ -169,6 +178,7 @@ export const selectAugmentationSpec = createSelector(
     selectDayHullsGeoJSON,
     (s: RootState) => s.isochrone.data,
     (s: RootState) => s.terrain.terrainExaggeration,
+    (s: RootState) => s.terrain.terrainEnabled,
     (s: RootState) => s.mapStyle.uiMode,
     (s: RootState) => s.discovery.visible,
     (s: RootState) => s.discovery.activeGroups,
@@ -182,11 +192,13 @@ export const selectAugmentationSpec = createSelector(
     dayHullsGeoJSON,
     isochroneData,
     terrainExaggeration,
+    terrainEnabled,
     uiMode,
     discoveryVisible,
     activeGroups,
   ): AugmentationSpec => {
     const palette = getPalette(uiMode)
+    const terrainSpec = terrainSpecFor(terrainEnabled, terrainExaggeration)
     const showDiscovery = discoveryVisible && PLACES_PMTILES_URL.length > 0
     // Only attach a filter once the user has actually narrowed the categories —
     // with every group active (the default), the layers stay unfiltered so the
@@ -624,9 +636,7 @@ export const selectAugmentationSpec = createSelector(
       version: 8,
       sources,
       layers,
-      ...(terrainExaggeration > 0
-        ? { terrain: { source: 'mapbox-dem', exaggeration: terrainExaggeration } }
-        : {}),
+      ...(terrainSpec ? { terrain: terrainSpec } : {}),
     }
   },
 )

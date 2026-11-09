@@ -1,5 +1,6 @@
 import { startAppListening } from '../../../app/listenerMiddleware'
-import { setUiMode, toggleUiMode } from '../styleSlice'
+import { setUiMode, toggleUiMode, setBasemap } from '../styleSlice'
+import { setTerrainEnabled } from '../terrainSlice'
 import { selectAugmentationSpec } from './styleAugmentation'
 import { flyTo, fitBounds } from '../cameraSlice'
 import type { MapEngine } from './MapEngine'
@@ -24,6 +25,30 @@ export function registerMapListeners(engine: MapEngine): () => void {
       predicate: (action) => setUiMode.match(action) || toggleUiMode.match(action),
       effect: (_action, api) => {
         engine.execute({ type: 'UI_THEME_CHANGE', mode: api.getState().mapStyle.uiMode })
+      },
+    }),
+  )
+
+  unsubs.push(
+    startAppListening({
+      actionCreator: setBasemap,
+      effect: (_action, api) => {
+        engine.execute({ type: 'BASEMAP_CHANGE', basemap: api.getState().mapStyle.basemap })
+      },
+    }),
+  )
+
+  // Terrain on tilts a flat camera so relief is visible; off levels it again.
+  unsubs.push(
+    startAppListening({
+      actionCreator: setTerrainEnabled,
+      effect: (action, api) => {
+        const pitch = api.getState().camera.observed?.pitch ?? 0
+        if (action.payload) {
+          if (pitch < 15) engine.execute({ type: 'EASE_TO', options: { pitch: 50, duration: 800 } })
+        } else {
+          engine.execute({ type: 'EASE_TO', options: { pitch: 0, duration: 800 } })
+        }
       },
     }),
   )

@@ -111,11 +111,18 @@ body {
 }
 
 /* ─── Mode toggle ────────────────────────────────────────────────────────── */
-.mode-toggle {
+/* .mode-toggle-wrap carries position + stacking (z 31, like .auth-button-wrap):
+   its stacking context lifts the scrim/popover above .top-right-stack (z 20). */
+.mode-toggle-wrap {
   position: absolute;
   top: 16px;
   right: 16px;
-  z-index: 20;
+  z-index: 31;
+}
+.mode-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
   width: 40px;
   height: 40px;
   border-radius: 50%;
@@ -133,6 +140,23 @@ body {
 .mode-toggle:hover {
   transform: scale(1.08);
   box-shadow: 0 3px 14px rgba(var(--accent-rgb), 0.25);
+}
+.trip-head-pop.map-style-pop {
+  top: calc(100% + 8px);
+  right: 0;
+  left: auto;
+  width: min(260px, calc(100vw - 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.map-style-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
 }
 
 /* ─── Auth button ────────────────────────────────────────────────────────── */
@@ -1428,7 +1452,7 @@ body {
   .add-place-wordmark {
     display: none;
   }
-  .mode-toggle {
+  .mode-toggle-wrap {
     top: 8px;
     right: 8px;
   } /* align with the search row, not under it */

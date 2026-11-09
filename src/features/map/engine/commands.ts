@@ -1,11 +1,13 @@
 import type { EasingOptions, FitBoundsOptions, LngLatBoundsLike, AnyLayer } from 'mapbox-gl'
 import type { UiMode } from '../../../shared/constants/uiThemes'
+import type { Basemap } from '../basemap'
 import type { AugmentationSpec } from './styleAugmentation'
 
 export type MapCommand =
   // ── Style ─────────────────────────────────────────────────────────────────
   | { type: 'STYLE_RECONCILE'; spec: AugmentationSpec }
   | { type: 'UI_THEME_CHANGE'; mode: UiMode } // dark/light flip: CSS vars + Standard lightPreset
+  | { type: 'BASEMAP_CHANGE'; basemap: Basemap } // swaps the 'basemap' import only — root layers survive
 
   // ── Camera ────────────────────────────────────────────────────────────────
   | { type: 'FLY_TO'; options: EasingOptions }

@@ -14,11 +14,13 @@ import {
   type UiMode,
 } from '../../../shared/constants/uiThemes'
 import { selectAugmentationSpec, type AugmentationSpec } from './styleAugmentation'
+import { BASEMAP_STYLE_URL, type Basemap } from '../basemap'
 import { registerPinIcons } from './icons'
 
 // Standard's config API isn't in the installed type defs yet.
 type StandardMap = MapboxMap & {
   setConfigProperty(importId: string, name: string, value: unknown): void
+  updateImport(importId: string, spec: string): unknown
 }
 
 export class StyleController {
@@ -31,9 +33,13 @@ export class StyleController {
   // style is actually usable.
   private styleReady = false
 
+  // The basemap URL currently loaded into the 'basemap' import.
+  private basemap: Basemap
+
   constructor(map: MapboxMap, store: AppStore) {
     this.map = map as StandardMap
     this.store = store
+    this.basemap = store.getState().mapStyle.basemap
 
     this.map.on('load', () => {
       this.styleReady = true
@@ -41,8 +47,16 @@ export class StyleController {
       // style settles (a toggle during load would otherwise be lost — the
       // UI_THEME_CHANGE handler is gated on styleReady).
       this.applyStandardConfig(this.store.getState().mapStyle.uiMode)
+      // Catch up on a basemap toggle made during the initial load.
+      this.setBasemap(this.store.getState().mapStyle.basemap)
       registerPinIcons(this.map)
       this.reconcile(selectAugmentationSpec(this.store.getState()))
+    })
+    // A basemap swap rebuilds only the 'basemap' import fragment, which comes
+    // up with constructor-time config — re-apply the live mode + quiet config.
+    // Also fires during the initial load, hence the styleReady gate.
+    this.map.on('style.import.load', () => {
+      if (this.styleReady) this.applyStandardConfig(this.store.getState().mapStyle.uiMode)
     })
     // Safety net: if a symbol layer references a pin before its image has
     // decoded, re-kick registration (idempotent).
@@ -52,14 +66,27 @@ export class StyleController {
   execute(
     cmd:
       | { type: 'STYLE_RECONCILE'; spec: AugmentationSpec }
-      | { type: 'UI_THEME_CHANGE'; mode: UiMode },
+      | { type: 'UI_THEME_CHANGE'; mode: UiMode }
+      | { type: 'BASEMAP_CHANGE'; basemap: Basemap },
   ): void {
     switch (cmd.type) {
       case 'STYLE_RECONCILE':
         return this.reconcile(cmd.spec)
       case 'UI_THEME_CHANGE':
         return this.handleModeChange(cmd.mode)
+      case 'BASEMAP_CHANGE':
+        return this.setBasemap(cmd.basemap)
     }
+  }
+
+  // Swap only the 'basemap' import (never setStyle) so Junro's root sources,
+  // layers, images and feature-state survive. Pass the URL string: an object
+  // spec with config throws without `data`. Gated on styleReady — the 'load'
+  // handler catches up.
+  private setBasemap(basemap: Basemap): void {
+    if (basemap === this.basemap || !this.styleReady) return
+    this.map.updateImport('basemap', BASEMAP_STYLE_URL[basemap])
+    this.basemap = basemap
   }
 
   private handleModeChange(mode: UiMode): void {
@@ -83,6 +110,10 @@ export class StyleController {
     this.map.setConfigProperty('basemap', 'show3dObjects', false)
     this.map.setConfigProperty('basemap', 'showPedestrianRoads', false)
     this.map.setConfigProperty('basemap', 'showPointOfInterestLabels', false)
+    // Satellite-only keys (no-ops on Standard): keep roads + road/place labels.
+    this.map.setConfigProperty('basemap', 'showRoadsAndTransit', true)
+    this.map.setConfigProperty('basemap', 'showRoadLabels', true)
+    this.map.setConfigProperty('basemap', 'showPlaceLabels', true)
   }
 
   private reconcile(next: AugmentationSpec): void {
@@ -91,7 +122,9 @@ export class StyleController {
       for (const [id, source] of Object.entries(next.sources)) {
         if (!this.map.getSource(id)) this.map.addSource(id, source as AnySourceData)
       }
+      // null (not skipped) when off: otherwise Standard's own terrain applies.
       if (next.terrain) this.map.setTerrain(next.terrain)
+      else this.map.setTerrain(null)
       for (const layer of next.layers) {
         if (!this.map.getLayer(layer.id)) this.map.addLayer(layer as AnyLayer)
       }

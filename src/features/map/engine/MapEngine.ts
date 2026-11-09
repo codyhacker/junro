@@ -10,6 +10,7 @@ import MapboxWorker from 'mapbox-gl/dist/mapbox-gl-csp-worker?worker'
 ;(mapboxgl as unknown as { workerClass: typeof Worker }).workerClass =
   MapboxWorker as unknown as typeof Worker
 import type { AppStore } from '../../../app/store'
+import { BASEMAP_STYLE_URL } from '../basemap'
 import { cameraObserved } from '../cameraSlice'
 import { getPalette, applyUiTheme, lightPresetFor } from '../../../shared/constants/uiThemes'
 import type { MapCommand } from './commands'
@@ -39,7 +40,7 @@ export class MapEngine {
 
     this.map = new mapboxgl.Map({
       container,
-      style: 'mapbox://styles/mapbox/standard',
+      style: BASEMAP_STYLE_URL[state.mapStyle.basemap],
       // Standard's config option — set the light preset before first paint so
       // dark-mode users never flash a daylight basemap. Not in the installed
       // type defs yet, hence the cast.
@@ -100,6 +101,7 @@ export class MapEngine {
     switch (cmd.type) {
       case 'STYLE_RECONCILE':
       case 'UI_THEME_CHANGE':
+      case 'BASEMAP_CHANGE':
         return this.style.execute(cmd)
       case 'FLY_TO':
         return void this.map.flyTo(cmd.options as mapboxgl.EasingOptions)
