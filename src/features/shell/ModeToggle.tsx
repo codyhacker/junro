@@ -80,6 +80,7 @@ export function ModeToggle() {
             <span>Satellite</span>
             <button
               className={`travel-info-toggle${satellite ? ' active' : ''}`}
+              aria-label="Satellite"
               aria-pressed={satellite}
               onClick={() => dispatch(setBasemap(satellite ? 'standard' : 'satellite'))}
             >
@@ -90,6 +91,7 @@ export function ModeToggle() {
             <span>3D terrain</span>
             <button
               className={`travel-info-toggle${terrainEnabled ? ' active' : ''}`}
+              aria-label="3D terrain"
               aria-pressed={terrainEnabled}
               onClick={() => dispatch(setTerrainEnabled(!terrainEnabled))}
             >

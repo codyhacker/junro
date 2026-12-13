@@ -18,8 +18,8 @@ export function registerMapListeners(engine: MapEngine): () => void {
     }),
   )
 
-  // Mode flip — listen on either action so both the toggle button and any
-  // future explicit setter route through the same command.
+  // Mode flip — listen on either action (the popover dispatches setUiMode;
+  // toggleUiMode is kept for any future one-click toggle).
   unsubs.push(
     startAppListening({
       predicate: (action) => setUiMode.match(action) || toggleUiMode.match(action),

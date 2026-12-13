@@ -99,6 +99,17 @@ export class StyleController {
   }
 
   private applyStandardConfig(mode: UiMode): void {
+    // While an updateImport'd basemap fragment is still fetching it has no
+    // stylesheet yet, and setConfigProperty throws. The fragment's own
+    // 'style.import.load' re-applies config once it's up, so skipping is safe.
+    try {
+      this.applyStandardConfigNow(mode)
+    } catch {
+      /* basemap fragment not loaded yet — re-applied on style.import.load */
+    }
+  }
+
+  private applyStandardConfigNow(mode: UiMode): void {
     this.map.setConfigProperty('basemap', 'lightPreset', lightPresetFor(mode))
     // Quiet the basemap hard so Junro's pins + neighborhood circles are the
     // figure and the map is a near-silent ground (UX_PLAN.md WS1). 'monochrome'

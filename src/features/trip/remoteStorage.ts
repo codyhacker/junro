@@ -110,7 +110,25 @@ export async function adoptRemoteTrip(trip: Trip, ownerId: string): Promise<Sync
     if (error.code === '23505') {
       const revision = await fetchRemoteRevision(trip.id)
       if (revision != null) return { ok: true, revision }
-      return { ok: false, error: 'adopt conflicted and the follow-up revision fetch failed' }
+      // The id exists but isn't a live row we can read. Either it's OUR row
+      // that was soft-deleted from the trip picker (re-uploading the same
+      // local trip should restore it), or it belongs to another account (RLS
+      // hides it — we can't touch it). An UPDATE scoped to owner_id tells the
+      // two apart: it matches zero rows in the second case.
+      const { data: restored } = await client
+        .from('trips')
+        .update({ doc: trip, schema_version: trip.schemaVersion, deleted_at: null })
+        .eq('id', trip.id)
+        .eq('owner_id', ownerId)
+        .not('deleted_at', 'is', null)
+        .select('revision')
+        .maybeSingle()
+      if (restored) return { ok: true, revision: restored.revision }
+      return {
+        ok: false,
+        error:
+          'This trip id already exists on the server under a different account, so it cannot be uploaded from this one.',
+      }
     }
     return { ok: false, error: error.message }
   }
