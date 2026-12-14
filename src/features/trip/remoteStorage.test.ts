@@ -1,5 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { saveWithConflictCheck, listRemoteTrips, deleteRemoteTrip } from './remoteStorage'
+import {
+  saveWithConflictCheck,
+  listRemoteTrips,
+  deleteRemoteTrip,
+  adoptRemoteTrip,
+} from './remoteStorage'
 import { getSupabaseClient } from '../auth/supabaseClient'
 import { TRIP_SCHEMA_VERSION } from './storage'
 import { DEFAULT_PREFS, type Trip } from '../../shared/types/trip'
@@ -30,6 +35,7 @@ function fakeClient(responses: Array<{ data: unknown; error: unknown }>) {
     insert: vi.fn(() => chain),
     eq: vi.fn(() => chain),
     is: vi.fn(() => chain),
+    not: vi.fn(() => chain),
     order: vi.fn(terminal),
     maybeSingle: vi.fn(terminal),
     single: vi.fn(terminal),
@@ -97,6 +103,93 @@ describe('saveWithConflictCheck', () => {
     await saveWithConflictCheck(trip, 5)
 
     expect(client.is).toHaveBeenCalledWith('deleted_at', null)
+  })
+})
+
+describe('adoptRemoteTrip', () => {
+  beforeEach(() => {
+    vi.mocked(getSupabaseClient).mockReset()
+  })
+
+  const dup = { data: null, error: { code: '23505', message: 'duplicate key' } }
+
+  it('returns ok with the new revision on a clean insert', async () => {
+    const client = fakeClient([{ data: { revision: 1 }, error: null }])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({ ok: true, revision: 1 })
+  })
+
+  it('on 23505 with our own live row, adopts its revision without updating', async () => {
+    const client = fakeClient([dup, { data: { revision: 27 }, error: null }])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({ ok: true, revision: 27 })
+    expect(client.update).not.toHaveBeenCalled()
+  })
+
+  it('on 23505 with our own soft-deleted row, restores it via an owner-scoped update', async () => {
+    const client = fakeClient([
+      dup,
+      { data: null, error: null }, // fetchRemoteRevision: live-only read finds nothing
+      { data: { revision: 3 }, error: null }, // restore update
+    ])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({ ok: true, revision: 3 })
+    expect(client.update).toHaveBeenCalledTimes(1)
+    expect(client.eq).toHaveBeenCalledWith('owner_id', 'user-1')
+  })
+
+  it("on 23505 with another account's row, fails with code id-owned-elsewhere", async () => {
+    const client = fakeClient([dup, { data: null, error: null }, { data: null, error: null }])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({
+      ok: false,
+      error: expect.any(String),
+      code: 'id-owned-elsewhere',
+    })
+  })
+
+  it('a failed live lookup after 23505 is a plain error, never id-owned-elsewhere', async () => {
+    const client = fakeClient([
+      dup,
+      { data: null, error: { code: '08006', message: 'network down' } },
+    ])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({ ok: false, error: 'network down' })
+    expect(client.update).not.toHaveBeenCalled()
+  })
+
+  it('a failed restore update after 23505 is a plain error, never id-owned-elsewhere', async () => {
+    const client = fakeClient([
+      dup,
+      { data: null, error: null },
+      { data: null, error: { code: '08006', message: 'network down' } },
+    ])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({ ok: false, error: 'network down' })
+  })
+
+  it('passes through other errors without a code', async () => {
+    const client = fakeClient([{ data: null, error: { code: '42501', message: 'rls denied' } }])
+    vi.mocked(getSupabaseClient).mockReturnValue(client as never)
+
+    const result = await adoptRemoteTrip(trip, 'user-1')
+    expect(result).toEqual({ ok: false, error: 'rls denied' })
+    expect(result).not.toHaveProperty('code')
+  })
+
+  it('fails when Supabase is not configured', async () => {
+    vi.mocked(getSupabaseClient).mockReturnValue(null)
+
+    expect(await adoptRemoteTrip(trip, 'user-1')).toEqual({
+      ok: false,
+      error: 'Supabase not configured',
+    })
   })
 })
 

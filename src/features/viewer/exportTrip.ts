@@ -2,6 +2,7 @@ import type { AppStore } from '../../app/store'
 import type { Trip } from '../../shared/types/trip'
 import { migrateTrip, isStructurallyValidTrip } from '../trip/storage'
 import { tripLoaded } from '../trip/tripSlice'
+import { cloneTripWithNewId } from '../trip/tripIdentity'
 import { flyTo } from '../map/cameraSlice'
 import { tripToIcs } from './ics'
 
@@ -53,10 +54,11 @@ export function parseTripJson(text: string): Trip | null {
 
 // Load an imported trip as active; the persistence listener saves it and the
 // camera flies to its destination. Returns false if the file wasn't valid.
+// Every import is a copy with a fresh trip id (ids are server PKs across accounts).
 export function importTripJson(store: AppStore, text: string): boolean {
   const trip = parseTripJson(text)
   if (!trip) return false
-  store.dispatch(tripLoaded(trip))
+  store.dispatch(tripLoaded(cloneTripWithNewId(trip)))
   store.dispatch(flyTo({ center: trip.destination.center, zoom: 11.5, duration: 0 }))
   return true
 }

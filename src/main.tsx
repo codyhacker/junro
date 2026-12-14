@@ -13,6 +13,7 @@ import { registerAuthListeners } from './features/auth/registerAuthListeners'
 import {
   registerTripSyncPush,
   registerTripAdoption,
+  registerTripRekey,
   registerSyncConflictResolution,
   registerSyncPersistence,
 } from './features/trip/registerTripSync'
@@ -28,6 +29,7 @@ registerIsochroneListeners()
 registerAuthListeners()
 registerTripSyncPush()
 registerTripAdoption()
+registerTripRekey()
 registerSyncConflictResolution()
 registerSyncPersistence()
 void hydrateTrips(store)

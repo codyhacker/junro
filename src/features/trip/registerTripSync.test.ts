@@ -2,15 +2,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { configureStore, combineReducers } from '@reduxjs/toolkit'
 import { listenerMiddleware } from '../../app/listenerMiddleware'
 import tripReducer, { tripHydrated, tripLoaded } from './tripSlice'
-import syncReducer, { tripAdopted } from './syncSlice'
+import syncReducer, { tripAdopted, tripRekeyRequested } from './syncSlice'
 import authReducer, { authStateChanged } from '../auth/authSlice'
-import { registerTripSyncPush } from './registerTripSync'
-import { saveWithConflictCheck, type SyncResult } from './remoteStorage'
-import { TRIP_SCHEMA_VERSION } from './storage'
+import { registerTripSyncPush, registerTripAdoption, registerTripRekey } from './registerTripSync'
+import { saveWithConflictCheck, adoptRemoteTrip, type SyncResult } from './remoteStorage'
+import { TRIP_SCHEMA_VERSION, getTripStorage } from './storage'
 import { DEFAULT_PREFS, type Trip } from '../../shared/types/trip'
 
 vi.mock('./remoteStorage', () => ({
   saveWithConflictCheck: vi.fn(),
+  adoptRemoteTrip: vi.fn(),
+}))
+
+const storageSpy = vi.hoisted(() => ({ save: vi.fn(), remove: vi.fn() }))
+vi.mock('./storage', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./storage')>()),
+  getTripStorage: vi.fn(() => storageSpy),
 }))
 
 function buildStore() {
@@ -127,5 +134,81 @@ describe('registerTripSyncPush', () => {
     } finally {
       unregister()
     }
+  })
+})
+
+describe('registerTripRekey', () => {
+  function signedInStore() {
+    const store = buildStore()
+    store.dispatch(tripHydrated({ summaries: [], active: trip('old', 'Mine') }))
+    store.dispatch(authStateChanged({ user: { id: 'u1', email: 'a@b.com' } }))
+    return store
+  }
+
+  let unregister: Array<() => void> = []
+  beforeEach(() => {
+    vi.mocked(adoptRemoteTrip).mockReset()
+    vi.mocked(getTripStorage).mockClear()
+    storageSpy.save.mockReset().mockResolvedValue(undefined)
+    storageSpy.remove.mockReset().mockResolvedValue(undefined)
+    unregister = [registerTripRekey(), registerTripAdoption()]
+  })
+  afterEach(() => {
+    unregister.forEach((u) => u())
+  })
+
+  it('re-ids the trip, saves new before removing old, then adopts under the new id', async () => {
+    const store = signedInStore()
+    vi.mocked(adoptRemoteTrip).mockResolvedValue({ ok: true, revision: 1 })
+
+    store.dispatch(tripRekeyRequested({ tripId: 'old' }))
+    await vi.waitFor(() => expect(adoptRemoteTrip).toHaveBeenCalled())
+
+    const newId = store.getState().trip.active!.id
+    expect(newId).not.toBe('old')
+    expect(storageSpy.save).toHaveBeenCalledWith(expect.objectContaining({ id: newId }))
+    expect(storageSpy.remove).toHaveBeenCalledWith('old')
+    expect(storageSpy.save.mock.invocationCallOrder[0]).toBeLessThan(
+      storageSpy.remove.mock.invocationCallOrder[0],
+    )
+    expect(adoptRemoteTrip).toHaveBeenCalledWith(expect.objectContaining({ id: newId }), 'u1')
+    await vi.waitFor(() => expect(store.getState().sync.byTripId[newId]?.remoteRevision).toBe(1))
+    expect(store.getState().sync.byTripId.old).toBeUndefined()
+  })
+
+  it('is a no-op when the trip is already adopted', async () => {
+    const store = signedInStore()
+    store.dispatch(tripAdopted({ tripId: 'old', revision: 3 }))
+    store.dispatch(tripRekeyRequested({ tripId: 'old' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.getState().trip.active!.id).toBe('old')
+    expect(storageSpy.save).not.toHaveBeenCalled()
+    expect(adoptRemoteTrip).not.toHaveBeenCalled()
+  })
+
+  it('is a no-op when tripId is not the active trip or the user is signed out', async () => {
+    const store = signedInStore()
+    store.dispatch(tripRekeyRequested({ tripId: 'other' }))
+    store.dispatch(authStateChanged({ user: null }))
+    store.dispatch(tripRekeyRequested({ tripId: 'old' }))
+    await new Promise((r) => setTimeout(r, 20))
+    expect(store.getState().trip.active!.id).toBe('old')
+    expect(storageSpy.save).not.toHaveBeenCalled()
+  })
+
+  it('an adopt failure with a code ends in error status with errorCode set', async () => {
+    const store = signedInStore()
+    vi.mocked(adoptRemoteTrip).mockResolvedValue({
+      ok: false,
+      error: 'nope',
+      code: 'id-owned-elsewhere',
+    })
+    store.dispatch(tripRekeyRequested({ tripId: 'old' }))
+    await vi.waitFor(() => {
+      const id = store.getState().trip.active!.id
+      expect(store.getState().sync.byTripId[id]?.status).toBe('error')
+    })
+    const id = store.getState().trip.active!.id
+    expect(store.getState().sync.byTripId[id].errorCode).toBe('id-owned-elsewhere')
   })
 })

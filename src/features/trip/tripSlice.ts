@@ -52,6 +52,14 @@ const tripSlice = createSlice({
       state.active = action.payload
     },
 
+    // Re-identify the active trip under a new id ("Upload as a new trip").
+    // The guard makes a stale dispatch a no-op. History + sync cleanup live in
+    // history.ts / syncSlice.ts, which also react to this action.
+    tripRekeyed(state, action: PayloadAction<{ fromId: string; trip: Trip }>) {
+      if (state.active?.id !== action.payload.fromId) return
+      state.active = action.payload.trip
+    },
+
     tripHydrated(state, action: PayloadAction<{ summaries: TripSummary[]; active: Trip | null }>) {
       state.hydrated = true
       state.summaries = action.payload.summaries
@@ -281,6 +289,7 @@ const tripSlice = createSlice({
 export const {
   tripHydrated,
   tripLoaded,
+  tripRekeyed,
   createTrip,
   resetTrip,
   addPlace,

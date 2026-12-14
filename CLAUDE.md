@@ -54,6 +54,7 @@ A second rule for async work: **services touch only HTTP; the engine touches onl
 - App prefs (`mapStyle`, `terrain`): debounced 400 ms write to `localStorage['junro:prefs']` via `store.subscribe` in `store.ts`.
 - Trip documents (Phase 1+): all persistence goes through the async `TripStorage` adapter — nothing outside it touches `localStorage` for trips. Documents carry `schemaVersion`; ordered migrations run on load. Derived caches (routes, matrices, clusters) are never persisted.
 - All entity ids are client-generated UUIDv7.
+- **Trip ids are globally unique on the server** (`trips.id` is the primary key, RLS owner-only). So **JSON import always mints a fresh id** (`cloneTripWithNewId`, `tripIdentity.ts`) — an import is a copy, never a restore; importing a teammate's export used to collide with their row and block them from ever uploading. If a local trip is already stuck (`adoptRemoteTrip` → `code: 'id-owned-elsewhere'`), the account popover offers **"Upload as a new trip"** (`tripRekeyRequested` → `registerTripRekey`: new id, save-new-before-remove-old, rewrites undo snapshots, then adopts). `id-owned-elsewhere` is returned only when both follow-up lookups succeeded and found nothing — a transient failure must stay a plain error, since that code offers a re-identify action. Known gap: another open tab still holding the old id would re-save it on its next edit (no cross-tab coordination).
 
 ### File structure
 

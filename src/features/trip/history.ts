@@ -66,6 +66,20 @@ export function withHistory<S extends { trip: { active: Trip | null }; history: 
     if (action.type === 'trip/resetTrip') {
       return { ...next, history: initialHistory }
     }
+    // Re-identifying the trip isn't an edit. Rewrite the old id inside every
+    // snapshot so undo/redo can never resurrect the old id.
+    if (action.type === 'trip/tripRekeyed') {
+      const { fromId, trip } = (action as unknown as { payload: { fromId: string; trip: Trip } })
+        .payload
+      const rewrite = (snap: Trip): Trip => (snap.id === fromId ? { ...snap, id: trip.id } : snap)
+      return {
+        ...next,
+        history: {
+          past: next.history.past.map(rewrite),
+          future: next.history.future.map(rewrite),
+        },
+      }
+    }
     const prevActive = state?.trip.active ?? null
     const nextActive = next.trip.active
     if (prevActive && nextActive && prevActive !== nextActive && !NON_CHECKPOINT.has(action.type)) {

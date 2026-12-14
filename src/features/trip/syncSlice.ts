@@ -1,6 +1,8 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit'
 import type { Trip } from '../../shared/types/trip'
 import { loadPersistedSync } from './syncPersist'
+import { tripRekeyed } from './tripSlice'
+import type { SyncErrorCode } from './remoteStorage'
 
 // This trip's relationship to its Supabase `trips` row — trip-domain state
 // (not an auth concern), so it lives alongside the local TripStorage adapter
@@ -15,6 +17,7 @@ export interface SyncEntry {
   remoteRevision: number | null // null until first successful adopt/push
   status: 'idle' | 'adopting' | 'pushing' | 'conflict' | 'error'
   lastError?: string
+  errorCode?: SyncErrorCode // in memory only; syncPersist persists revisions only
   serverTrip?: Trip // set only while status === 'conflict'
   serverRevision?: number
 }
@@ -50,6 +53,7 @@ const syncSlice = createSlice({
     tripAdoptRequested(state, action: PayloadAction<{ tripId: string }>) {
       const entry = entryFor(state, action.payload.tripId)
       entry.status = 'adopting'
+      delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
@@ -59,14 +63,20 @@ const syncSlice = createSlice({
       entry.status = 'idle'
       entry.remoteRevision = action.payload.revision
       delete entry.lastError
+      delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
 
-    tripAdoptFailed(state, action: PayloadAction<{ tripId: string; error: string }>) {
+    tripAdoptFailed(
+      state,
+      action: PayloadAction<{ tripId: string; error: string; code?: SyncErrorCode }>,
+    ) {
       const entry = entryFor(state, action.payload.tripId)
       entry.status = 'error'
       entry.lastError = action.payload.error
+      if (action.payload.code) entry.errorCode = action.payload.code
+      else delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
@@ -83,6 +93,7 @@ const syncSlice = createSlice({
       entry.status = 'idle'
       entry.remoteRevision = action.payload.revision
       delete entry.lastError
+      delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
@@ -97,6 +108,7 @@ const syncSlice = createSlice({
       const entry = entryFor(state, action.payload.tripId)
       entry.status = 'error'
       entry.lastError = action.payload.error
+      delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
@@ -128,6 +140,7 @@ const syncSlice = createSlice({
       delete entry.serverTrip
       delete entry.serverRevision
       delete entry.lastError
+      delete entry.errorCode
     },
 
     // Dispatched by TripPicker right after tripLoaded(), once a remote trip's
@@ -141,9 +154,20 @@ const syncSlice = createSlice({
       entry.status = 'idle'
       entry.remoteRevision = action.payload.revision
       delete entry.lastError
+      delete entry.errorCode
       delete entry.serverTrip
       delete entry.serverRevision
     },
+
+    // Command only — registerTripRekey (registerTripSync.ts) does the work.
+    tripRekeyRequested(_state, _action: PayloadAction<{ tripId: string }>) {},
+  },
+  extraReducers: (builder) => {
+    // Drop the old id's entry, but never a real sync link (revision != null).
+    builder.addCase(tripRekeyed, (state, action) => {
+      const old = state.byTripId[action.payload.fromId]
+      if (old && old.remoteRevision == null) delete state.byTripId[action.payload.fromId]
+    })
   },
 })
 
@@ -158,5 +182,6 @@ export const {
   syncConflictResolveRequested,
   syncConflictResolved,
   tripDownloaded,
+  tripRekeyRequested,
 } = syncSlice.actions
 export default syncSlice.reducer

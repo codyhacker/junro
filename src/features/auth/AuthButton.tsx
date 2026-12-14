@@ -3,7 +3,7 @@ import { useAppDispatch, useAppSelector } from '../../app/hooks'
 import type { RootState } from '../../app/store'
 import { signInRequested } from './authSlice'
 import { signOut } from './authService'
-import { tripAdoptRequested } from '../trip/syncSlice'
+import { tripAdoptRequested, tripRekeyRequested } from '../trip/syncSlice'
 import { TripPicker } from '../trip/TripPicker'
 
 function selectShouldOfferLocalTripAdoption(state: RootState): boolean {
@@ -48,6 +48,9 @@ export function AuthButton() {
   }, [shouldOfferAdoption])
 
   const signedIn = status === 'signed-in'
+  const idOwnedElsewhere =
+    syncEntry?.status === 'error' && syncEntry.errorCode === 'id-owned-elsewhere'
+  const adoptionVisible = signedIn && shouldOfferAdoption && !adoptionDismissed && !!activeTripId
 
   return (
     <div className="auth-button-wrap">
@@ -84,7 +87,7 @@ export function AuthButton() {
               >
                 Sign out
               </button>
-              {syncEntry?.status === 'error' && (
+              {syncEntry?.status === 'error' && !(idOwnedElsewhere && adoptionVisible) && (
                 <span className="auth-pop-status auth-pop-status-error">
                   Sync error: {syncEntry.lastError ?? 'unknown error'}
                 </span>
@@ -118,17 +121,31 @@ export function AuthButton() {
 
           {signedIn && shouldOfferAdoption && !adoptionDismissed && activeTripId && (
             <div className="auth-pop-adopt">
-              <span>You have a local trip not backed up — upload it?</span>
+              <span>
+                {idOwnedElsewhere
+                  ? (syncEntry?.lastError ?? 'This trip id belongs to another account.')
+                  : 'You have a local trip not backed up — upload it?'}
+              </span>
               <div className="auth-pop-adopt-row">
                 <button className="junro-secondary" onClick={() => setAdoptionDismissed(true)}>
                   Not now
                 </button>
-                <button
-                  className="junro-primary"
-                  onClick={() => dispatch(tripAdoptRequested({ tripId: activeTripId }))}
-                >
-                  Upload it
-                </button>
+                {idOwnedElsewhere ? (
+                  <button
+                    className="junro-primary"
+                    onClick={() => dispatch(tripRekeyRequested({ tripId: activeTripId }))}
+                  >
+                    Upload as a new trip
+                  </button>
+                ) : (
+                  <button
+                    className="junro-primary"
+                    disabled={syncEntry?.status === 'adopting'}
+                    onClick={() => dispatch(tripAdoptRequested({ tripId: activeTripId }))}
+                  >
+                    Upload it
+                  </button>
+                )}
               </div>
             </div>
           )}

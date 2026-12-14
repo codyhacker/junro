@@ -15,10 +15,13 @@ import { migrateTrip, isStructurallyValidTrip } from './storage'
 // self-describing object, and `doc: trip` means zero transform logic that
 // could introduce a bug.
 
+// Machine-readable failure reason — branch on this, never on the message string.
+export type SyncErrorCode = 'id-owned-elsewhere'
+
 export type SyncResult =
   | { ok: true; revision: number }
   | { conflict: true; serverTrip: Trip; serverRevision: number }
-  | { ok: false; error: string } // network/RLS-denied/unexpected — distinct from a genuine conflict
+  | { ok: false; error: string; code?: SyncErrorCode } // network/RLS-denied/unexpected — distinct from a genuine conflict
 
 export interface RemoteTripSummary {
   id: string
@@ -108,14 +111,20 @@ export async function adoptRemoteTrip(trip: Trip, ownerId: string): Promise<Sync
     // persisted (fails safe — the next push CAS-misses into a correct
     // conflict — but there's no reason to write a wrong number on purpose).
     if (error.code === '23505') {
-      const revision = await fetchRemoteRevision(trip.id)
-      if (revision != null) return { ok: true, revision }
+      const { data: live, error: liveError } = await client
+        .from('trips')
+        .select('revision')
+        .eq('id', trip.id)
+        .is('deleted_at', null)
+        .maybeSingle()
+      if (liveError) return { ok: false, error: liveError.message }
+      if (live) return { ok: true, revision: live.revision }
       // The id exists but isn't a live row we can read. Either it's OUR row
       // that was soft-deleted from the trip picker (re-uploading the same
       // local trip should restore it), or it belongs to another account (RLS
       // hides it — we can't touch it). An UPDATE scoped to owner_id tells the
       // two apart: it matches zero rows in the second case.
-      const { data: restored } = await client
+      const { data: restored, error: restoreError } = await client
         .from('trips')
         .update({ doc: trip, schema_version: trip.schemaVersion, deleted_at: null })
         .eq('id', trip.id)
@@ -123,11 +132,16 @@ export async function adoptRemoteTrip(trip: Trip, ownerId: string): Promise<Sync
         .not('deleted_at', 'is', null)
         .select('revision')
         .maybeSingle()
+      if (restoreError) return { ok: false, error: restoreError.message }
       if (restored) return { ok: true, revision: restored.revision }
+      // Both lookups succeeded and found nothing we can touch ⇒ genuinely
+      // someone else's row. (A transient failure above must NOT land here:
+      // this code offers a re-identify action.)
       return {
         ok: false,
         error:
-          'This trip id already exists on the server under a different account, so it cannot be uploaded from this one.',
+          'This trip came from another account, so it can\'t be uploaded under its current id. Use "Upload as a new trip" to save your own copy.',
+        code: 'id-owned-elsewhere',
       }
     }
     return { ok: false, error: error.message }

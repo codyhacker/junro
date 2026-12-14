@@ -1,9 +1,12 @@
 import { startAppListening } from '../../app/listenerMiddleware'
 import { adoptRemoteTrip, saveWithConflictCheck } from './remoteStorage'
 import { savePersistedSync } from './syncPersist'
-import { tripLoaded } from './tripSlice'
+import { tripLoaded, tripRekeyed } from './tripSlice'
+import { getTripStorage } from './storage'
+import { cloneTripWithNewId } from './tripIdentity'
 import {
   tripAdoptRequested,
+  tripRekeyRequested,
   tripAdopted,
   tripAdoptFailed,
   syncPushRequested,
@@ -119,8 +122,33 @@ export function registerTripAdoption(): () => void {
       } else if (result.ok) {
         api.dispatch(tripAdopted({ tripId, revision: result.revision }))
       } else {
-        api.dispatch(tripAdoptFailed({ tripId, error: result.error }))
+        api.dispatch(tripAdoptFailed({ tripId, error: result.error, code: result.code }))
       }
+    },
+  })
+}
+
+// "Upload as a new trip": re-identify an unadopted active trip whose id is
+// owned by another account, then adopt it under the new id. Guards are the
+// safety net against a stale click orphaning a real server row.
+export function registerTripRekey(): () => void {
+  return startAppListening({
+    actionCreator: tripRekeyRequested,
+    effect: async (action, api) => {
+      const { tripId } = action.payload
+      const state = api.getState()
+      const active = state.trip.active
+      if (!active || active.id !== tripId) return
+      if (state.sync.byTripId[tripId]?.remoteRevision != null) return
+      if (state.auth.status !== 'signed-in') return
+
+      const next = cloneTripWithNewId(active)
+      api.dispatch(tripRekeyed({ fromId: tripId, trip: next }))
+      // Save before removing: a crash in between leaves a duplicate, not a loss.
+      const storage = getTripStorage()
+      await storage.save(next)
+      await storage.remove(tripId)
+      api.dispatch(tripAdoptRequested({ tripId: next.id }))
     },
   })
 }

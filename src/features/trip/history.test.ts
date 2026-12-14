@@ -7,6 +7,11 @@ import type { Trip } from '../../shared/types/trip'
 // also replaces it (to prove hydration doesn't create an undo checkpoint).
 type FakeTrip = { active: Trip | null }
 const fakeTrip: Reducer<FakeTrip> = (state = { active: null }, action) => {
+  if (action.type === 'trip/tripRekeyed') {
+    const { fromId, trip } = (action as unknown as { payload: { fromId: string; trip: Trip } })
+      .payload
+    return state.active?.id === fromId ? { active: trip } : state
+  }
   if (action.type === 'setActive' || action.type === 'trip/tripHydrated') {
     return { active: (action as unknown as { payload: Trip }).payload }
   }
@@ -69,5 +74,25 @@ describe('withHistory', () => {
     expect(s).toBe(beforeUndo)
     s = reducer(s, { type: 'history/redo' }) // nothing to redo
     expect(s.trip.active).toEqual(trip('A'))
+  })
+
+  it('tripRekeyed rewrites ids in past/future, adds no checkpoint, and undo keeps the new id', () => {
+    let s = reducer(undefined, { type: '@@init' })
+    s = reducer(s, set('OLD'))
+    s = reducer(s, set('OLD')) // distinct object, same id: checkpoint
+    s = reducer(s, set('OLD'))
+    s = reducer(s, { type: 'history/undo' }) // past 1, future 1
+    expect(s.history.past).toHaveLength(1)
+    expect(s.history.future).toHaveLength(1)
+
+    s = reducer(s, { type: 'trip/tripRekeyed', payload: { fromId: 'OLD', trip: trip('NEW') } })
+    expect(s.trip.active).toEqual(trip('NEW'))
+    expect(s.history.past).toEqual([trip('NEW')])
+    expect(s.history.future).toEqual([trip('NEW')])
+
+    s = reducer(s, { type: 'history/undo' })
+    expect(s.trip.active).toEqual(trip('NEW'))
+    s = reducer(s, { type: 'history/redo' })
+    expect(s.trip.active).toEqual(trip('NEW'))
   })
 })
